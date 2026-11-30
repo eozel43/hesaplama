@@ -655,9 +655,6 @@ function App() {
                                     </div>
                                 </div>
                             </StickyBar>
-                            <div className="section-title section-lead">
-                                <p>Başlangıç ve bitiş dönemlerini karşılaştırarak maliyet değişimini hesaplayın.</p>
-                            </div>
 
                             <div className="parameter-grid">
                                 <InputSection title="Yakıt (motorin) fiyatı" tone="fuel" data={inputs.fuel} onDataChange={(f, v) => handleInput('fuel', f, v)} currency years={years} infoLink={{ url: 'https://tppd.com.tr', text: 'TPPD fiyatları', label: 'TPPD akaryakıt fiyatları (yeni sekmede açılır)' }} />

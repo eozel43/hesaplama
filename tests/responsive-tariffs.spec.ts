@@ -140,8 +140,8 @@ for (const width of [390, 1280]) {
     // fill() alanları görünür yapmak için sayfayı kaydırır; başa dönüp durağan hali kontrol et
     await page.evaluate(() => window.scrollTo(0, 0));
     await expect(header).not.toHaveClass(/is-stuck/);
-    const description = page.getByText('Başlangıç ve bitiş dönemlerini karşılaştırarak maliyet değişimini hesaplayın.');
-    await expect(description).toBeInViewport();
+    // Başlık altındaki açıklama satırı kaldırıldı
+    await expect(page.getByText('Başlangıç ve bitiş dönemlerini karşılaştırarak', { exact: false })).toHaveCount(0);
     const restingHeight = (await header.boundingBox())!.height;
 
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
@@ -151,8 +151,6 @@ for (const width of [390, 1280]) {
     await expect(page.getByRole('heading', { name: 'Hesaplama parametreleri' })).toBeInViewport();
     const select = page.getByLabel('Ağırlıklar', { exact: true });
     await expect(select).toBeInViewport();
-    // Açıklama şeritte değil; kaydırınca yukarı çıkar
-    await expect(description).not.toBeInViewport();
     // Yapışınca ölçü değişmez (değişseydi alttaki içerik kayar, tıklamalar boşa giderdi)
     // (Firefox kesirli ölçüleri piksel altında farklı yuvarlar; 1px tolerans)
     expect(Math.abs(box!.height - restingHeight)).toBeLessThan(1);
