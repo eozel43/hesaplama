@@ -1,5 +1,5 @@
-import React, { useEffect, useId, useMemo, useState } from 'react';
-import { AlertTriangle, Calculator, Info, LogOut, Moon, Printer, Sun } from 'lucide-react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Calculator, ChevronDown, Info, LogOut, Moon, Printer, Sun } from 'lucide-react';
 import logo from './assets/logo.webp';
 import constants from './data/constants.json';
 import TarifeDengeleme from './TarifeDengeleme';
@@ -17,15 +17,18 @@ interface AppData {
 }
 interface CalculationData { month1: string; year1: string; value1: string; month2: string; year2: string; value2: string; }
 type PeriodField = keyof CalculationData;
-type CalculationResult = { isValid: true; change: number; weightedChange: number } | { isValid: false; error: string };
+// Ağırlıklı katkı sonuca gömülmez; seçilen ağırlık setine göre ekranda hesaplanır.
+type CalculationResult = { isValid: true; change: number } | { isValid: false; error: string };
+type WeightSet = 'current' | 'new';
 
 // --- CONSTANTS ---
 const INITIAL_DATA = constants as AppData & { DECISION_INFO: typeof constants.DECISION_INFO };
 const { TUIK_MOCK_DATA: INITIAL_TUIK, ASGARI_UCRET_MOCK_DATA: INITIAL_WAGE, WEIGHTS: INITIAL_WEIGHTS, TICKET_TYPES: INITIAL_TICKETS } = INITIAL_DATA;
 const DECISION = constants.DECISION_INFO;
+const NEW_WEIGHTS: Record<CalculationCategory, number> = constants.NEW_WEIGHTS;
 
 const MONTH_NAMES = ["", "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
-const CATEGORY_LABELS: Record<CalculationCategory, string> = { fuel: 'Yakıt', tufe: 'TÜFE', wage: 'Asgari ücret' };
+const CATEGORY_LABELS: Record<CalculationCategory, string> = { fuel: 'Yakıt', tufe: 'TÜFE', wage: 'Personel gideri' };
 const TUFE_START_KEY = `${DECISION.tufeYear}-${String(DECISION.tufeMonth).padStart(2, '0')}`;
 const INITIAL_DATA_STATE: CalculationData = { month1: '', year1: '', value1: '', month2: '', year2: '', value2: '' };
 const INITIAL_FUEL_STATE: CalculationData = { ...INITIAL_DATA_STATE, month1: String(DECISION.fuelMonth), year1: String(DECISION.fuelYear), value1: String(DECISION.fuelPrice) };
@@ -35,6 +38,8 @@ const initialInputs = () => ({ fuel: { ...INITIAL_FUEL_STATE }, tufe: { ...INITI
 const formatNumber = (value: number, decimals = 2) => value.toLocaleString('tr-TR', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 const formatSigned = (value: number, decimals = 2) => `${value > 0 ? '+' : ''}${formatNumber(value, decimals)}`;
 const formatWeight =(weight: number) => (weight * 100).toLocaleString('tr-TR', { maximumFractionDigits: 2 });
+const describeWeights = (weights: Record<CalculationCategory, number>) =>
+    (Object.keys(CATEGORY_LABELS) as CalculationCategory[]).map(cat => `${CATEGORY_LABELS[cat]} %${formatWeight(weights[cat])}`).join(', ');
 const today = () => new Date().toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
 const generateYearOptions = () => {
@@ -64,6 +69,24 @@ function SurchargeTable() {
             ))}
         </div>
     );
+}
+
+// Sayfa kaydırılınca üstte sabit kalan şerit. Yapıştığı anda `is-stuck` alır (alt çizgi, sıkı düzen).
+// top: -1px olduğu için yapışınca 1px görünüm dışına taşar; gözlemci bunu yakalar.
+function StickyBar({ className, children }: { className: string; children: React.ReactNode }) {
+    const ref = useRef<HTMLDivElement>(null);
+    const [stuck, setStuck] = useState(false);
+    useEffect(() => {
+        const el = ref.current;
+        if (!el || typeof IntersectionObserver === 'undefined') return;
+        const observer = new IntersectionObserver(
+            ([entry]) => setStuck(entry.intersectionRatio < 1 && entry.boundingClientRect.top <= 0),
+            { threshold: [1] },
+        );
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, []);
+    return <div ref={ref} className={`${className}${stuck ? ' is-stuck' : ''}`}>{children}</div>;
 }
 
 // --- ADMIN PANEL ---
@@ -371,7 +394,7 @@ function ResultCard({ title, tone, data, result, weight }: { title: string; tone
                     Ağırlıklı katkı (ağırlık %{formatWeight(weight)})
                     <Tooltip label={`${label} ağırlıklı katkısı hakkında bilgi`} text={`${label} değişiminin %${formatWeight(weight)} ağırlıkla toplam değişime katkısıdır: ${formatSigned(result.change)}% × %${formatWeight(weight)}.`} />
                 </p>
-                <p className="result-value">{formatSigned(result.weightedChange)}%</p>
+                <p className="result-value">{formatSigned(result.change * weight)}%</p>
             </div>
             <p className="result-raw"><span>{label} değişimi</span><strong>{formatSigned(result.change)}%</strong></p>
         </div>
@@ -426,6 +449,12 @@ function App() {
     const [inputs, setInputs] = useState<Record<CalculationCategory, CalculationData>>(initialInputs);
     const [results, setResults] = useState<Partial<Record<CalculationCategory, CalculationResult>>>({});
     const [calcError, setCalcError] = useState('');
+    const [weightSet, setWeightSet] = useState<WeightSet>('current');
+    const weights = weightSet === 'new' ? NEW_WEIGHTS : appData.WEIGHTS;
+    const weightOptions: Record<WeightSet, string> = {
+        current: `Mevcut: ${describeWeights(appData.WEIGHTS)}`,
+        new: `Yeni: ${describeWeights(NEW_WEIGHTS)}`,
+    };
 
     useEffect(() => {
         const stored = localStorage.getItem('appConstants');
@@ -515,18 +544,13 @@ function App() {
             return;
         }
 
-        const calc = (data: CalculationData, w: number): CalculationResult => {
+        const calc = (data: CalculationData): CalculationResult => {
             const v1 = parseFloat(data.value1), v2 = parseFloat(data.value2);
             if (!v1 || !v2) return { isValid: false, error: 'Başlangıç ve bitiş değerlerini girin.' };
-            const change = ((v2 - v1) / v1) * 100;
-            return { change, weightedChange: change * w, isValid: true };
+            return { change: ((v2 - v1) / v1) * 100, isValid: true };
         };
         setCalcError('');
-        setResults({
-            fuel: calc(inputs.fuel, appData.WEIGHTS.fuel),
-            tufe: calc(inputs.tufe, appData.WEIGHTS.tufe),
-            wage: calc(inputs.wage, appData.WEIGHTS.wage)
-        });
+        setResults({ fuel: calc(inputs.fuel), tufe: calc(inputs.tufe), wage: calc(inputs.wage) });
     };
 
     const handleReset = () => {
@@ -539,7 +563,12 @@ function App() {
     const missingCategories = (Object.keys(CATEGORY_LABELS) as CalculationCategory[]).filter(cat => hasResults && !results[cat]?.isValid);
     const isComplete = hasResults && missingCategories.length === 0;
     // Eksik kalemle hesaplanan toplam yanıltıcı olur; tüm kalemler geçerli değilse toplam üretilmez.
-    const totalChange = isComplete ? Object.values(results).reduce((s, r) => s + (r && r.isValid ? r.weightedChange : 0), 0) : 0;
+    const totalChange = isComplete
+        ? (Object.keys(CATEGORY_LABELS) as CalculationCategory[]).reduce((s, cat) => {
+            const r = results[cat];
+            return s + (r && r.isValid ? r.change * weights[cat] : 0);
+        }, 0)
+        : 0;
     const years = useMemo(() => generateYearOptions(), []);
 
     const tariffRows = useMemo(() => {
@@ -609,15 +638,31 @@ function App() {
                                 <p>TÜFE baz yılı: {DECISION.tufeBase}</p>
                             </section>
 
-                            <div className="section-title">
-                                <h2>Hesaplama parametreleri</h2>
+                            {/* Şeridin yüksekliği yapışınca değişmez; değişseydi altındaki içerik kayar, tıklamalar boşa giderdi. */}
+                            <StickyBar className="parameter-header">
+                                <div className="section-title">
+                                    <h2>Hesaplama parametreleri</h2>
+                                </div>
+
+                                <div className="field weight-set">
+                                    <label htmlFor="weight-set">Ağırlıklar</label>
+                                    <div className="select-wrap">
+                                        <select id="weight-set" className="control" value={weightSet} onChange={e => setWeightSet(e.target.value as WeightSet)}>
+                                            <option value="current">{weightOptions.current}</option>
+                                            <option value="new">{weightOptions.new}</option>
+                                        </select>
+                                        <span className="control select-face" aria-hidden="true">{weightOptions[weightSet]}<ChevronDown aria-hidden="true" /></span>
+                                    </div>
+                                </div>
+                            </StickyBar>
+                            <div className="section-title section-lead">
                                 <p>Başlangıç ve bitiş dönemlerini karşılaştırarak maliyet değişimini hesaplayın.</p>
                             </div>
 
                             <div className="parameter-grid">
                                 <InputSection title="Yakıt (motorin) fiyatı" tone="fuel" data={inputs.fuel} onDataChange={(f, v) => handleInput('fuel', f, v)} currency years={years} infoLink={{ url: 'https://tppd.com.tr', text: 'TPPD fiyatları', label: 'TPPD akaryakıt fiyatları (yeni sekmede açılır)' }} />
                                 <InputSection title="Tüketici fiyat endeksi" tone="tufe" hint="Ay ve yıl seçildiğinde endeks değeri TÜİK verisinden otomatik doldurulur." data={inputs.tufe} onDataChange={(f, v) => handleInput('tufe', f, v)} years={years} />
-                                <InputSection title="Asgari ücret" tone="wage" hint="Yıl seçildiğinde o yılın asgari ücreti otomatik doldurulur." data={inputs.wage} onDataChange={(f, v) => handleInput('wage', f, v)} currency years={years} />
+                                <InputSection title="Personel gideri" tone="wage" hint="Yıl seçildiğinde o yılın asgari ücreti otomatik doldurulur." data={inputs.wage} onDataChange={(f, v) => handleInput('wage', f, v)} currency years={years} />
                             </div>
 
                             <div className="parameter-actions print:hidden">
@@ -628,9 +673,9 @@ function App() {
 
                             {hasResults && (
                                 <div className="result-grid">
-                                    <ResultCard title="Yakıt sonucu" tone="fuel" data={inputs.fuel} result={results.fuel} weight={appData.WEIGHTS.fuel} />
-                                    <ResultCard title="TÜFE sonucu" tone="tufe" data={inputs.tufe} result={results.tufe} weight={appData.WEIGHTS.tufe} />
-                                    <ResultCard title="Asgari ücret sonucu" tone="wage" data={inputs.wage} result={results.wage} weight={appData.WEIGHTS.wage} />
+                                    <ResultCard title="Yakıt sonucu" tone="fuel" data={inputs.fuel} result={results.fuel} weight={weights.fuel} />
+                                    <ResultCard title="TÜFE sonucu" tone="tufe" data={inputs.tufe} result={results.tufe} weight={weights.tufe} />
+                                    <ResultCard title="Personel gideri sonucu" tone="wage" data={inputs.wage} result={results.wage} weight={weights.wage} />
                                 </div>
                             )}
 
@@ -647,7 +692,7 @@ function App() {
                                     <div className="space-y-6">
                                         <section className="total-summary" aria-labelledby="total-heading">
                                             <h2 id="total-heading">Ağırlıklı toplam değişim</h2>
-                                            <p>Yakıt, TÜFE ve asgari ücret değişimlerinin ağırlıklı toplamı.</p>
+                                            <p>Yakıt, TÜFE ve personel gideri değişimlerinin ağırlıklı toplamı ({weightSet === 'new' ? 'yeni' : 'mevcut'} ağırlıklar: {describeWeights(weights)}).</p>
                                             <p className="total-value">{formatSigned(totalChange)}%</p>
                                         </section>
 

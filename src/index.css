@@ -94,7 +94,7 @@
 /* ------------------------------------------------------------------
    Primitives
 ------------------------------------------------------------------- */
-.app-shell { max-width: 1400px; margin: 0 auto; padding: 32px; }
+.app-shell { --shell-pad: 32px; max-width: 1400px; margin: 0 auto; padding: var(--shell-pad); }
 
 .panel {
   position: relative;
@@ -229,6 +229,32 @@
 .section-title h2, .table-heading h2 { font-size: 18px; font-weight: 700; line-height: 1.3; }
 .section-title p, .table-heading p { font-size: 13px; color: var(--muted); margin-top: 4px; }
 
+/* Başlık + ağırlık seçimi: kaydırınca üstte kalır. Kenar boşluğuna kadar uzanır ki
+   altından geçen kartlar şeridin yanlarından görünmesin. Durağan haldeyken aralıklar değişmez. */
+.parameter-header {
+  position: sticky; top: -1px; z-index: 40;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 32px;
+  margin: -12px calc(-1 * var(--shell-pad)); padding: 13px var(--shell-pad) 12px;
+  background: var(--canvas);
+  border-bottom: 1px solid transparent;
+  transition: border-color .15s ease-out, box-shadow .15s ease-out;
+}
+/* Yapışınca yalnızca çizgi ve gölge eklenir; ölçüler aynı kalır */
+.parameter-header.is-stuck { border-bottom-color: var(--line); box-shadow: 0 6px 14px -12px rgb(15 35 60 / 35%); }
+/* Etiket seçimin solunda: şerit az yer kaplar */
+.weight-set { flex: 0 1 480px; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 10px; }
+/* Dar ekranda kapalı <select> uzun metni kırpar. Orada görünen yüz (.select-face) metni kırarak
+   gösterir; asıl <select> şeffaf olarak üstünde durur, dokununca cihazın kendi listesi açılır. */
+.select-wrap { position: relative; min-width: 0; }
+.select-face { display: none; align-items: center; justify-content: space-between; gap: 8px; line-height: 1.35; padding-block: 9px; pointer-events: none; }
+.select-face svg { width: 18px; height: 18px; flex: none; color: var(--muted); }
+.select-wrap:hover .select-face { border-color: var(--muted); }
+.select-wrap:focus-within .select-face { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+/* Açıklama şeridin dışında, hemen altında durur ve kaydırınca yukarı çıkar */
+.section-lead { margin-top: -18px; }
+.section-lead p { margin-top: 0; }
+/* Yapışık şeridin altında kalmasın diye klavyeyle odaklanan alanlar biraz aşağıda durur */
+.calculation-layout :is(.control, .btn, a, summary) { scroll-margin-top: 150px; }
 .parameter-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
 .input-panel { margin: 0; padding: 22px; border-top: 3px solid var(--tone); min-width: 0; }
 .input-panel[data-tone="fuel"] { --tone: var(--tone-fuel); }
@@ -387,7 +413,7 @@
 .grid > *, .balance > *, .calculation-layout > * { min-width: 0; }
 
 @media screen and (max-width: 1023px) {
-  .app-shell { padding: 24px; }
+  .app-shell { --shell-pad: 24px; }
   .parameter-grid, .result-grid { grid-template-columns: 1fr; }
   .period-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .period-grid > .period + .period { padding: 0 0 0 20px; border-top: 0; border-left: 1px solid var(--line); }
@@ -403,7 +429,16 @@
 }
 
 @media screen and (max-width: 639px) {
-  .app-shell { padding: 16px; }
+  .app-shell { --shell-pad: 16px; }
+  .parameter-header { gap: 8px; }
+  /* Seçenek metni oranları içerir; dar ekranda etiket üste geçer ve seçili metin iki satıra kırılabilir */
+  .weight-set { flex-basis: 100%; grid-template-columns: minmax(0, 1fr); }
+  .select-face { display: flex; }
+  .select-wrap > select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  /* WebKit, şeffaf <select>'in uzun metnini kutu dışına taşmış sayıp sayfayı genişletir; kırpılır.
+     Kırpma dış gölgeyi keseceği için odak çerçevesi içeriden çizilir. */
+  .select-wrap { overflow: hidden; border-radius: var(--radius-sm); }
+  .select-wrap:focus-within .select-face { box-shadow: inset 0 0 0 2px var(--accent); }
   .app-header { padding: 18px 16px 0; }
   .app-brand img { width: 48px; height: 48px; }
   .app-nav .nav-link { padding: 10px 12px; }
@@ -500,7 +535,9 @@
   .print\:hidden, .no-print { display: none !important; }
   .sr-only-print, .print-only { display: block; }
   .view-enter { animation: none; }
-  .app-shell { max-width: none; padding: 0; }
+  .app-shell { max-width: none; padding: 0; --shell-pad: 0px; }
+  .parameter-header { position: static; margin: 0; padding: 0; border: 0; box-shadow: none; background: none; }
+  .section-lead { margin-top: -8px; }
   .app-header { padding: 0 0 10px; margin-bottom: 12px; border: 0; border-bottom: 2px solid #173b61; border-radius: 0; }
   .app-brand img { width: 44px; height: 44px; }
   .app-title { font-size: 17px; }

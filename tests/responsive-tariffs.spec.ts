@@ -1,4 +1,5 @@
-import { test, expect, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { test, expect } from './fixtures';
 import { readFileSync } from 'node:fs';
 const constants = JSON.parse(readFileSync(new URL('../src/data/constants.json', import.meta.url), 'utf8'));
 
@@ -83,7 +84,7 @@ test('eksik kalem varken toplam ve tarife yansıması üretilmez', async ({ page
   await values.nth(1).fill('100');
   await values.nth(3).fill('140');
   await page.getByRole('button', { name: 'Senaryoyu hesapla' }).click();
-  await expect(page.getByRole('alert')).toContainText('Ağırlıklı toplam hesaplanmadı. Asgari ücret için başlangıç ve bitiş değerleri eksik.');
+  await expect(page.getByRole('alert')).toContainText('Ağırlıklı toplam hesaplanmadı. Personel gideri için başlangıç ve bitiş değerleri eksik.');
   await expect(page.locator('.total-summary')).toHaveCount(0);
   await expect(page.locator('.tariff-comparison')).toHaveCount(0);
   await values.nth(4).fill('22104');
@@ -92,6 +93,89 @@ test('eksik kalem varken toplam ve tarife yansıması üretilmez', async ({ page
   await expect(values.nth(5)).toHaveValue('28.075,00');
   await expect(page.locator('.total-summary')).toBeVisible();
 });
+
+test('ağırlık seçimi hesaplamayı değiştirir', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/');
+  await expect(page.getByRole('group', { name: 'Personel gideri' })).toBeVisible();
+  await expect(page.getByText('Yıl seçildiğinde o yılın asgari ücreti otomatik doldurulur.')).toBeVisible();
+  const select = page.getByLabel('Ağırlıklar', { exact: true });
+  await expect(select).toHaveValue('current');
+  // Seçenekler oranları doğrudan yazar
+  await expect(select.locator('option')).toHaveText([
+    'Mevcut: Yakıt %34, TÜFE %33, Personel gideri %33',
+    'Yeni: Yakıt %39, TÜFE %25, Personel gideri %36',
+  ]);
+
+  // Yakıt %10, TÜFE %20, personel gideri %30 artış
+  const values = page.locator('.period input');
+  for (const [index, value] of ['100', '110', '100', '120', '100', '130'].entries()) await values.nth(index).fill(value);
+  await page.getByRole('button', { name: 'Senaryoyu hesapla' }).click();
+  // Mevcut: 0,34×10 + 0,33×20 + 0,33×30 = 19,90
+  await expect(page.locator('.total-value')).toHaveText('+19,90%');
+  await expect(page.locator('.result-card[data-tone="wage"] .result-value')).toHaveText('+9,90%');
+
+  // Yeni: 0,39×10 + 0,25×20 + 0,36×30 = 19,70 — yeniden hesaplamaya gerek kalmadan güncellenir
+  await select.selectOption('new');
+  await expect(page.locator('.total-value')).toHaveText('+19,70%');
+  await expect(page.locator('.result-card[data-tone="fuel"] .result-value')).toHaveText('+3,90%');
+  await expect(page.locator('.result-card[data-tone="tufe"] .result-value')).toHaveText('+5,00%');
+  await expect(page.locator('.result-card[data-tone="wage"] .result-value')).toHaveText('+10,80%');
+  await expect(page.locator('.result-card[data-tone="wage"] .result-label')).toContainText('ağırlık %36');
+  await expect(page.getByRole('heading', { name: 'Personel gideri sonucu' })).toBeVisible();
+
+  await select.selectOption('current');
+  await expect(page.locator('.total-value')).toHaveText('+19,90%');
+});
+
+for (const width of [390, 1280]) {
+  test(`başlık ve ağırlık seçimi kaydırınca üstte kalır (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await signIn(page);
+    await page.goto('/');
+    const values = page.locator('.period input');
+    for (const [index, value] of ['100', '110', '100', '120', '100', '130'].entries()) await values.nth(index).fill(value);
+    await page.getByRole('button', { name: 'Senaryoyu hesapla' }).click();
+    const header = page.locator('.parameter-header');
+    // fill() alanları görünür yapmak için sayfayı kaydırır; başa dönüp durağan hali kontrol et
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(header).not.toHaveClass(/is-stuck/);
+    const description = page.getByText('Başlangıç ve bitiş dönemlerini karşılaştırarak maliyet değişimini hesaplayın.');
+    await expect(description).toBeInViewport();
+    const restingHeight = (await header.boundingBox())!.height;
+
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect(header).toHaveClass(/is-stuck/);
+    const box = await header.boundingBox();
+    expect(Math.round(box!.y)).toBeLessThanOrEqual(0);
+    await expect(page.getByRole('heading', { name: 'Hesaplama parametreleri' })).toBeInViewport();
+    const select = page.getByLabel('Ağırlıklar', { exact: true });
+    await expect(select).toBeInViewport();
+    // Açıklama şeritte değil; kaydırınca yukarı çıkar
+    await expect(description).not.toBeInViewport();
+    // Yapışınca ölçü değişmez (değişseydi alttaki içerik kayar, tıklamalar boşa giderdi)
+    // (Firefox kesirli ölçüleri piksel altında farklı yuvarlar; 1px tolerans)
+    expect(Math.abs(box!.height - restingHeight)).toBeLessThan(1);
+    // Yapışık şerit sayfanın küçük bir kısmını kaplar
+    // (mobilde seçili ağırlık metni iki satıra kırılır)
+    expect(box!.height).toBeLessThan(width < 640 ? 155 : 100);
+    // Mobilde seçili metin kırpılmadan tam görünür
+    if (width < 640) {
+      const face = header.locator('.select-face');
+      await expect(face).toHaveText('Mevcut: Yakıt %34, TÜFE %33, Personel gideri %33');
+      expect(await face.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
+
+    // Üstte dururken seçim değiştirilebilir ve sonuç güncellenir
+    await select.selectOption('new');
+    await expect(page.locator('.total-value')).toHaveText('+19,70%');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: `tmp/sticky-${width}.png` });
+
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(header).not.toHaveClass(/is-stuck/);
+  });
+}
 
 test('silinen kayıt geri alınabilir', async ({ page }) => {
   await signIn(page);

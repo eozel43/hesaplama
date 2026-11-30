@@ -44,6 +44,11 @@
     "tufe": 0.33,
     "wage": 0.33
   },
+  "NEW_WEIGHTS": {
+    "fuel": 0.39,
+    "tufe": 0.25,
+    "wage": 0.36
+  },
   "TARIFF_VERSION": "2026-09-08-1576",
   "DECISION_INFO": {
     "calculationDate": "04.09.2026",
