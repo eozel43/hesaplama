@@ -23,3 +23,10 @@ dist-ssr
 *.sln
 *.sw?
 .env
+
+# Claude Code hook durumu
+.claude/hooks/.state/
+
+# Netlify yerel site bağlantısı ve test ekran görüntüleri
+.netlify/
+tmp/
