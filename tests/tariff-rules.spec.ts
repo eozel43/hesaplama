@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { nonKart43Surcharge, roundToLira } from '../src/lib/tariffRules';
+import { STUDENT_DISCOUNTS, discountedFare, nonKart43Surcharge, roundToLira } from '../src/lib/tariffRules';
 
 test('Kart-43 dışı ek ücret, EÜTS tablosundaki dilimlere uyar', () => {
   const cases: [number, number][] = [
@@ -15,4 +15,17 @@ test('Tam TL yuvarlama, 0,5 ve üzeri küsuratı yukarı yuvarlar', () => {
   expect(roundToLira(27.5)).toBe(28);
   expect(roundToLira(27.49)).toBe(27);
   expect(roundToLira(25 * 1.1)).toBe(28);
+});
+
+test('Yeni sistem: öğrenci binişleri tam ücretten indirimli hesaplanır', () => {
+  expect(STUDENT_DISCOUNTS).toEqual({ ilkokul_lise: 40, uni_ogrenci: 20 });
+  expect(discountedFare(38, 40)).toBe(22.8);
+  expect(discountedFare(38, 20)).toBe(30.4);
+  expect(roundToLira(discountedFare(42, 40))).toBe(25);
+  expect(roundToLira(discountedFare(42, 20))).toBe(34);
+  // Hesaplanan (yuvarlanmamış) tam bilet: 38 × 1,10 = 41,80
+  expect(roundToLira(discountedFare(38 * 1.1, 40))).toBe(25);
+  expect(roundToLira(discountedFare(38 * 1.1, 20))).toBe(33);
+  // 0,5 sınırı: 45 × %60 = 27 tam; 47,5 tam ücrette %40 indirim 28,5 → 29
+  expect(roundToLira(discountedFare(47.5, 40))).toBe(29);
 });

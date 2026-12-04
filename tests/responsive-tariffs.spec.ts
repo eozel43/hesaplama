@@ -99,24 +99,19 @@ test('ağırlık seçimi hesaplamayı değiştirir', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('group', { name: 'Personel gideri' })).toBeVisible();
   await expect(page.getByText('Yıl seçildiğinde o yılın asgari ücreti otomatik doldurulur.')).toBeVisible();
-  const select = page.getByLabel('Ağırlıklar', { exact: true });
-  await expect(select).toHaveValue('current');
-  // Seçenekler oranları doğrudan yazar
-  await expect(select.locator('option')).toHaveText([
-    'Mevcut: Yakıt %34, TÜFE %33, Personel gideri %33',
-    'Yeni: Yakıt %39, TÜFE %25, Personel gideri %36',
-  ]);
+  const weightsGroup = page.getByRole('group', { name: 'Ağırlıklar' });
+  await expect(weightsGroup.getByRole('button')).toHaveText(['Eski', 'Yeni']);
+  // Varsayılan: yeni ağırlıklar
+  await expect(weightsGroup.getByRole('button', { name: 'Yeni' })).toHaveAttribute('aria-pressed', 'true');
+  // Seçili ağırlıkların oranları açıklama panelinde yazar
+  const weightSummary = page.locator('.parameter-summary dd').first();
+  await expect(weightSummary).toHaveText('Yeni: Yakıt %39, TÜFE %25, Personel gideri %36');
 
   // Yakıt %10, TÜFE %20, personel gideri %30 artış
   const values = page.locator('.period input');
   for (const [index, value] of ['100', '110', '100', '120', '100', '130'].entries()) await values.nth(index).fill(value);
   await page.getByRole('button', { name: 'Senaryoyu hesapla' }).click();
-  // Mevcut: 0,34×10 + 0,33×20 + 0,33×30 = 19,90
-  await expect(page.locator('.total-value')).toHaveText('+19,90%');
-  await expect(page.locator('.result-card[data-tone="wage"] .result-value')).toHaveText('+9,90%');
-
-  // Yeni: 0,39×10 + 0,25×20 + 0,36×30 = 19,70 — yeniden hesaplamaya gerek kalmadan güncellenir
-  await select.selectOption('new');
+  // Yeni: 0,39×10 + 0,25×20 + 0,36×30 = 19,70
   await expect(page.locator('.total-value')).toHaveText('+19,70%');
   await expect(page.locator('.result-card[data-tone="fuel"] .result-value')).toHaveText('+3,90%');
   await expect(page.locator('.result-card[data-tone="tufe"] .result-value')).toHaveText('+5,00%');
@@ -124,12 +119,68 @@ test('ağırlık seçimi hesaplamayı değiştirir', async ({ page }) => {
   await expect(page.locator('.result-card[data-tone="wage"] .result-label')).toContainText('ağırlık %36');
   await expect(page.getByRole('heading', { name: 'Personel gideri sonucu' })).toBeVisible();
 
-  await select.selectOption('current');
+  // Eski: 0,34×10 + 0,33×20 + 0,33×30 = 19,90 — yeniden hesaplamaya gerek kalmadan güncellenir
+  await weightsGroup.getByRole('button', { name: 'Eski' }).click();
+  await expect(weightSummary).toHaveText('Eski: Yakıt %34, TÜFE %33, Personel gideri %33');
   await expect(page.locator('.total-value')).toHaveText('+19,90%');
+  await expect(page.locator('.result-card[data-tone="wage"] .result-value')).toHaveText('+9,90%');
+  await expect(page.locator('.total-summary')).toContainText('eski ağırlıklar');
+
+  await weightsGroup.getByRole('button', { name: 'Yeni' }).click();
+  await expect(page.locator('.total-value')).toHaveText('+19,70%');
+});
+
+test('yeni sistemde öğrenci tarifeleri tam bilet üzerinden indirimli hesaplanır', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/');
+  await expect(page.getByRole('listitem').filter({ hasText: '02.12.2026 tarihli Meclis Kararına istinaden' })).toContainText('%40 indirimli');
+  const system = page.getByRole('group', { name: 'Tarife sistemi' });
+  const oldButton = system.getByRole('button', { name: 'Eski' });
+  const newButton = system.getByRole('button', { name: 'Yeni' });
+  // Varsayılan: yeni sistem
+  await expect(newButton).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.parameter-summary dd').nth(1)).toContainText('Yeni sistem');
+
+  // Tüm kalemlerde %10 artış: tam bilet 38 × 1,10 = 41,80 → 42
+  const values = page.locator('.period input');
+  for (const [index, value] of ['100', '110', '100', '110', '100', '110'].entries()) await values.nth(index).fill(value);
+  await page.getByRole('button', { name: 'Senaryoyu hesapla' }).click();
+  const rows = page.locator('.tariff-comparison tbody tr');
+  const row = (name: string) => rows.filter({ has: page.getByRole('rowheader', { name, exact: false }) });
+  const cells = (name: string) => row(name).locator('td');
+  await expect(cells('Tam Bilet').nth(2)).toHaveText('42,00');
+
+  // Yeni sistem, hesaplanan tam bilet üzerinden: 41,80 × %60 = 25,08 → 25; 41,80 × %80 = 33,44 → 33.
+  // Yuvarlanmış 42 kullanılsaydı üniversite 33,60 → 34 olurdu.
+  await expect(cells('İlkokul-Lise Biniş').nth(1)).toHaveText('25,08');
+  await expect(cells('İlkokul-Lise Biniş').nth(2)).toHaveText('25,00');
+  await expect(row('İlkokul-Lise Biniş').locator('th small')).toHaveText('Hesaplanan tam biletin %40 indirimlisi');
+  await expect(cells('Üniversite Öğrenci Biniş').nth(1)).toHaveText('33,44');
+  await expect(cells('Üniversite Öğrenci Biniş').nth(2)).toHaveText('33,00');
+  await expect(row('Üniversite Öğrenci Biniş').locator('th small')).toHaveText('Hesaplanan tam biletin %20 indirimlisi');
+  // Diğer üniversite tarifeleri ve diğer biletler değişmez
+  await expect(cells('Üniversite İkamet Kart Biniş').nth(1)).toHaveText('30,80');
+  await expect(cells('Basın Kartı Biniş').nth(2)).toHaveText('28,00');
+  await expect(page.locator('.table-footnote')).toContainText('Yeni sistemde İlkokul-Lise Biniş ücreti');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: 'tmp/tariff-system-new.png', fullPage: true });
+
+  // Eski sistem: kendi ücreti üzerinden aynı oran (22 × 1,10 = 24,20; 31 × 1,10 = 34,10). Yeniden hesaplamaya gerek yok.
+  await oldButton.click();
+  await expect(oldButton).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.parameter-summary dd').nth(1)).toContainText('Eski sistem');
+  await expect(cells('İlkokul-Lise Biniş').nth(1)).toHaveText('24,20');
+  await expect(cells('İlkokul-Lise Biniş').nth(2)).toHaveText('24,00');
+  await expect(row('İlkokul-Lise Biniş').locator('th small')).toHaveCount(0);
+  await expect(cells('Üniversite Öğrenci Biniş').nth(1)).toHaveText('34,10');
+  await expect(page.locator('.table-footnote')).not.toContainText('Yeni sistemde');
+
+  await newButton.click();
+  await expect(cells('İlkokul-Lise Biniş').nth(2)).toHaveText('25,00');
 });
 
 for (const width of [390, 1280]) {
-  test(`başlık ve ağırlık seçimi kaydırınca üstte kalır (${width}px)`, async ({ page }) => {
+  test(`başlık, ağırlık ve tarife sistemi seçimi kaydırınca üstte kalır (${width}px)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await signIn(page);
     await page.goto('/');
@@ -149,24 +200,28 @@ for (const width of [390, 1280]) {
     const box = await header.boundingBox();
     expect(Math.round(box!.y)).toBeLessThanOrEqual(0);
     await expect(page.getByRole('heading', { name: 'Hesaplama parametreleri' })).toBeInViewport();
-    const select = page.getByLabel('Ağırlıklar', { exact: true });
-    await expect(select).toBeInViewport();
+    const weightsGroup = page.getByRole('group', { name: 'Ağırlıklar' });
+    const systemGroup = page.getByRole('group', { name: 'Tarife sistemi' });
+    await expect(weightsGroup).toBeInViewport();
+    await expect(systemGroup).toBeInViewport();
     // Yapışınca ölçü değişmez (değişseydi alttaki içerik kayar, tıklamalar boşa giderdi)
     // (Firefox kesirli ölçüleri piksel altında farklı yuvarlar; 1px tolerans)
     expect(Math.abs(box!.height - restingHeight)).toBeLessThan(1);
-    // Yapışık şerit sayfanın küçük bir kısmını kaplar
-    // (mobilde seçili ağırlık metni iki satıra kırılır)
+    // Yapışık şerit sayfanın küçük bir kısmını kaplar (mobilde iki seçim alt alta)
     expect(box!.height).toBeLessThan(width < 640 ? 155 : 100);
-    // Mobilde seçili metin kırpılmadan tam görünür
+    // Düğmeler en az 36px yüksek (çerçevesiyle 44px); mobilde iki grup aynı hizada başlar
+    for (const button of await header.getByRole('button').all()) expect((await button.boundingBox())!.height).toBeGreaterThan(35.5);
     if (width < 640) {
-      const face = header.locator('.select-face');
-      await expect(face).toHaveText('Mevcut: Yakıt %34, TÜFE %33, Personel gideri %33');
-      expect(await face.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      const [w, s] = await Promise.all([weightsGroup.boundingBox(), systemGroup.boundingBox()]);
+      expect(Math.abs(w!.x - s!.x)).toBeLessThan(1);
     }
 
-    // Üstte dururken seçim değiştirilebilir ve sonuç güncellenir
-    await select.selectOption('new');
+    // Üstte dururken seçimler değiştirilebilir ve sonuç güncellenir
     await expect(page.locator('.total-value')).toHaveText('+19,70%');
+    await weightsGroup.getByRole('button', { name: 'Eski' }).click();
+    await expect(page.locator('.total-value')).toHaveText('+19,90%');
+    await systemGroup.getByRole('button', { name: 'Eski' }).click();
+    await expect(systemGroup.getByRole('button', { name: 'Eski' })).toHaveAttribute('aria-pressed', 'true');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: `tmp/sticky-${width}.png` });
 

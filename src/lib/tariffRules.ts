@@ -20,6 +20,23 @@ export const NON_KART43_BANDS = Array.from({ length: 20 }, (_, i) => ({
   surcharge: i + 1,
 }));
 
+/** Hesaplama sistemi. Eski: her tarife kendi mevcut ücreti üzerinden aynı oranda değişir. */
+export type TariffSystem = 'old' | 'new';
+
+/**
+ * 02.12.2026 tarihli Meclis kararı (yeni sistem): öğrenci binişleri, Eşel Mobil Sistemine göre
+ * hesaplanan tam biniş ücreti üzerinden indirimli uygulanır. Değerler indirim yüzdesidir.
+ */
+export const STUDENT_DISCOUNTS: Record<string, number> = {
+  ilkokul_lise: 40,
+  uni_ogrenci: 20,
+};
+
+/** Tam ücretin yüzde indirimli hali. Kayan nokta hatası olmasın diye önce çarpılıp sonra bölünür (38 × 60 / 100 = 22,8). */
+export function discountedFare(fullFare: number, discountPercent: number): number {
+  return (fullFare * (100 - discountPercent)) / 100;
+}
+
 /** Meclis kararı: küsurat 0,5 ve üzerindeyse üst, altındaysa alt tam TL'ye yuvarlanır. */
 export function roundToLira(value: number): number {
   return Math.round(value + EPS);

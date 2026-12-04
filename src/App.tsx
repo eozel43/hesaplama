@@ -1,9 +1,9 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Calculator, ChevronDown, Info, LogOut, Moon, Printer, Sun } from 'lucide-react';
+import { AlertTriangle, Calculator, Info, LogOut, Moon, Printer, Sun } from 'lucide-react';
 import logo from './assets/logo.webp';
 import constants from './data/constants.json';
 import TarifeDengeleme from './TarifeDengeleme';
-import { FULL_FARE_TICKET_ID, NON_KART43_BANDS, NON_KART43_TICKET_ID, nonKart43Surcharge, roundToLira } from './lib/tariffRules';
+import { FULL_FARE_TICKET_ID, NON_KART43_BANDS, NON_KART43_TICKET_ID, STUDENT_DISCOUNTS, type TariffSystem, discountedFare, nonKart43Surcharge, roundToLira } from './lib/tariffRules';
 
 // --- TYPES ---
 type CalculationCategory = 'fuel' | 'tufe' | 'wage';
@@ -19,7 +19,7 @@ interface CalculationData { month1: string; year1: string; value1: string; month
 type PeriodField = keyof CalculationData;
 // Ağırlıklı katkı sonuca gömülmez; seçilen ağırlık setine göre ekranda hesaplanır.
 type CalculationResult = { isValid: true; change: number } | { isValid: false; error: string };
-type WeightSet = 'current' | 'new';
+type WeightSet = 'old' | 'new';
 
 // --- CONSTANTS ---
 const INITIAL_DATA = constants as AppData & { DECISION_INFO: typeof constants.DECISION_INFO };
@@ -41,6 +41,11 @@ const formatWeight =(weight: number) => (weight * 100).toLocaleString('tr-TR', {
 const describeWeights = (weights: Record<CalculationCategory, number>) =>
     (Object.keys(CATEGORY_LABELS) as CalculationCategory[]).map(cat => `${CATEGORY_LABELS[cat]} %${formatWeight(weights[cat])}`).join(', ');
 const today = () => new Date().toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+
+const TARIFF_SYSTEM_HINTS: Record<TariffSystem, string> = {
+    old: 'Eski sistem: her tarife kendi mevcut ücreti üzerinden aynı oranda değişir.',
+    new: `Yeni sistem: İlkokul-lise binişi tam biletin %${STUDENT_DISCOUNTS.ilkokul_lise}, üniversite öğrenci binişi %${STUDENT_DISCOUNTS.uni_ogrenci} indirimlisi olarak hesaplanır (02.12.2026 tarihli Meclis kararı).`,
+};
 
 const generateYearOptions = () => {
     const currentYear = new Date().getFullYear();
@@ -67,6 +72,19 @@ function SurchargeTable() {
                     <strong role="cell">+{formatNumber(band.surcharge)}</strong>
                 </div>
             ))}
+        </div>
+    );
+}
+
+// İki seçenekli ayar: etiket solda, seçenekler düğme olarak hep görünür (tek dokunuşla seçim).
+function ChoiceGroup<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { value: T; label: string }[]; onChange: (value: T) => void }) {
+    const id = useId();
+    return (
+        <div className="choice">
+            <span className="field-label" id={id}>{label}</span>
+            <div className="segmented" role="group" aria-labelledby={id}>
+                {options.map(o => <button key={o.value} type="button" aria-pressed={value === o.value} onClick={() => onChange(o.value)}>{o.label}</button>)}
+            </div>
         </div>
     );
 }
@@ -449,12 +467,11 @@ function App() {
     const [inputs, setInputs] = useState<Record<CalculationCategory, CalculationData>>(initialInputs);
     const [results, setResults] = useState<Partial<Record<CalculationCategory, CalculationResult>>>({});
     const [calcError, setCalcError] = useState('');
-    const [weightSet, setWeightSet] = useState<WeightSet>('current');
+    // Varsayılan: yeni ağırlıklar ve 02.12.2026 Meclis kararıyla gelen yeni tarife sistemi.
+    const [weightSet, setWeightSet] = useState<WeightSet>('new');
+    const [tariffSystem, setTariffSystem] = useState<TariffSystem>('new');
     const weights = weightSet === 'new' ? NEW_WEIGHTS : appData.WEIGHTS;
-    const weightOptions: Record<WeightSet, string> = {
-        current: `Mevcut: ${describeWeights(appData.WEIGHTS)}`,
-        new: `Yeni: ${describeWeights(NEW_WEIGHTS)}`,
-    };
+    const weightSummary = `${weightSet === 'new' ? 'Yeni' : 'Eski'}: ${describeWeights(weights)}`;
 
     useEffect(() => {
         const stored = localStorage.getItem('appConstants');
@@ -581,10 +598,17 @@ function App() {
                 const surcharge = nonKart43Surcharge(fullApplied);
                 return { ...t, rawPrice: fullRaw + surcharge, newPrice: fullApplied + surcharge };
             }
+            // Yeni sistem: öğrenci binişleri, tam biletin hesaplanan (yuvarlanmamış) ücreti üzerinden indirimli;
+            // çıkan bedel kendi başına tam TL'ye yuvarlanır.
+            const discount = STUDENT_DISCOUNTS[t.id];
+            if (tariffSystem === 'new' && discount !== undefined && fullFare) {
+                const rawPrice = discountedFare(fullRaw, discount);
+                return { ...t, rawPrice, newPrice: roundToLira(rawPrice), rule: `Hesaplanan tam biletin %${discount} indirimlisi` };
+            }
             const rawPrice = t.price * factor;
             return { ...t, rawPrice, newPrice: roundToLira(rawPrice) };
         });
-    }, [appData.TICKET_TYPES, totalChange]);
+    }, [appData.TICKET_TYPES, totalChange, tariffSystem]);
 
     if (!auth.isAuth) return <LoginComponent onLogin={handleLogin} />;
 
@@ -644,17 +668,17 @@ function App() {
                                     <h2>Hesaplama parametreleri</h2>
                                 </div>
 
-                                <div className="field weight-set">
-                                    <label htmlFor="weight-set">Ağırlıklar</label>
-                                    <div className="select-wrap">
-                                        <select id="weight-set" className="control" value={weightSet} onChange={e => setWeightSet(e.target.value as WeightSet)}>
-                                            <option value="current">{weightOptions.current}</option>
-                                            <option value="new">{weightOptions.new}</option>
-                                        </select>
-                                        <span className="control select-face" aria-hidden="true">{weightOptions[weightSet]}<ChevronDown aria-hidden="true" /></span>
-                                    </div>
+                                <div className="parameter-choices print:hidden">
+                                    <ChoiceGroup label="Ağırlıklar" value={weightSet} onChange={setWeightSet} options={[{ value: 'old', label: 'Eski' }, { value: 'new', label: 'Yeni' }]} />
+                                    <ChoiceGroup label="Tarife sistemi" value={tariffSystem} onChange={setTariffSystem} options={[{ value: 'old', label: 'Eski' }, { value: 'new', label: 'Yeni' }]} />
                                 </div>
                             </StickyBar>
+
+                            {/* Seçimlerin ne anlama geldiği; şeritle birlikte üstte kalmaz, yazdırılan cetvelde de görünür. */}
+                            <dl className="panel parameter-summary" aria-live="polite">
+                                <div><dt>Ağırlıklar</dt><dd>{weightSummary}</dd></div>
+                                <div><dt>Tarife sistemi</dt><dd>{TARIFF_SYSTEM_HINTS[tariffSystem]}</dd></div>
+                            </dl>
 
                             <div className="parameter-grid">
                                 <InputSection title="Yakıt (motorin) fiyatı" tone="fuel" data={inputs.fuel} onDataChange={(f, v) => handleInput('fuel', f, v)} currency years={years} infoLink={{ url: 'https://tppd.com.tr', text: 'TPPD fiyatları', label: 'TPPD akaryakıt fiyatları (yeni sekmede açılır)' }} />
@@ -689,7 +713,7 @@ function App() {
                                     <div className="space-y-6">
                                         <section className="total-summary" aria-labelledby="total-heading">
                                             <h2 id="total-heading">Ağırlıklı toplam değişim</h2>
-                                            <p>Yakıt, TÜFE ve personel gideri değişimlerinin ağırlıklı toplamı ({weightSet === 'new' ? 'yeni' : 'mevcut'} ağırlıklar: {describeWeights(weights)}).</p>
+                                            <p>Yakıt, TÜFE ve personel gideri değişimlerinin ağırlıklı toplamı ({weightSet === 'new' ? 'yeni' : 'eski'} ağırlıklar: {describeWeights(weights)}).</p>
                                             <p className="total-value">{formatSigned(totalChange)}%</p>
                                         </section>
 
@@ -710,7 +734,7 @@ function App() {
                                                         const percentChange = (diff / t.price) * 100;
                                                         return (
                                                             <tr key={t.id}>
-                                                                <th scope="row">{t.name}</th>
+                                                                <th scope="row">{t.name}{'rule' in t && <small>{t.rule}</small>}</th>
                                                                 <td data-label="Mevcut ücret">{formatNumber(t.price)}</td>
                                                                 <td data-label="Hesaplanan ücret">{formatNumber(t.rawPrice)}</td>
                                                                 <td data-label="Uygulanacak ücret" className="applied-price">{formatNumber(t.newPrice)}</td>
@@ -720,7 +744,7 @@ function App() {
                                                     })}</tbody>
                                                 </table>
                                             </div>
-                                            <p className="table-footnote">Uygulanacak ücret, hesaplanan ücretin Meclis kararına göre tam TL'ye yuvarlanmış halidir; tek başına yeni bir tarife kararı değildir. Kart-43 dışındaki kartlarla biniş ücreti, tam bilet uygulanacak ücretine EÜTS ek ücret tablosundaki tutar eklenerek bulunur.</p>
+                                            <p className="table-footnote">Uygulanacak ücret, hesaplanan ücretin Meclis kararına göre tam TL'ye yuvarlanmış halidir; tek başına yeni bir tarife kararı değildir. Kart-43 dışındaki kartlarla biniş ücreti, tam bilet uygulanacak ücretine EÜTS ek ücret tablosundaki tutar eklenerek bulunur.{tariffSystem === 'new' && ` Yeni sistemde İlkokul-Lise Biniş ücreti tam biletin hesaplanan (yuvarlanmamış) ücretinin %${STUDENT_DISCOUNTS.ilkokul_lise}, Üniversite Öğrenci Biniş ücreti %${STUDENT_DISCOUNTS.uni_ogrenci} indirimlisi olarak hesaplanıp tam TL'ye yuvarlanır.`}</p>
                                         </section>
                                     </div>
                                 ) : (
@@ -746,6 +770,7 @@ function App() {
                                         </details>
                                         <div className="print-only"><SurchargeTable /></div>
                                     </li>
+                                    <li>02.12.2026 tarihli Meclis Kararına istinaden, İlkokul ve lise öğrenci biniş ücretinin Eşel Mobil Sistemine göre hesaplanan tam biniş ücreti üzerinden %40 indirimli, üniversite öğrenci kartı biniş ücretinin ise aynı ücret üzerinden %20 indirimli olarak uygulanmasına karar verilmiştir.</li>
                                     <li>Mazot maliyetinin hesaplanmasında, tabloda yer alan firmalar tarafından sunulan fiyatlar karşılaştırılmış ve hesaplamaya esas olmak üzere en düşük birim fiyat dikkate alınmıştır.</li>
                                 </ol>
                             </section>

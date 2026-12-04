@@ -241,15 +241,17 @@
 }
 /* Yapışınca yalnızca çizgi ve gölge eklenir; ölçüler aynı kalır */
 .parameter-header.is-stuck { border-bottom-color: var(--line); box-shadow: 0 6px 14px -12px rgb(15 35 60 / 35%); }
-/* Etiket seçimin solunda: şerit az yer kaplar */
-.weight-set { flex: 0 1 480px; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 10px; }
-/* Dar ekranda kapalı <select> uzun metni kırpar. Orada görünen yüz (.select-face) metni kırarak
-   gösterir; asıl <select> şeffaf olarak üstünde durur, dokununca cihazın kendi listesi açılır. */
-.select-wrap { position: relative; min-width: 0; }
-.select-face { display: none; align-items: center; justify-content: space-between; gap: 8px; line-height: 1.35; padding-block: 9px; pointer-events: none; }
-.select-face svg { width: 18px; height: 18px; flex: none; color: var(--muted); }
-.select-wrap:hover .select-face { border-color: var(--muted); }
-.select-wrap:focus-within .select-face { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }/* Yapışık şeridin altında kalmasın diye klavyeyle odaklanan alanlar biraz aşağıda durur */
+/* Şeritteki seçimler: etiket düğmelerin solunda, şerit tek satırda kalır */
+.parameter-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; }
+.choice { display: flex; align-items: center; gap: 10px; }
+.choice .segmented button { min-width: 72px; }
+/* Seçimlerin açıklaması: iki sütun, dar ekranda alt alta */
+.parameter-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; }
+.parameter-summary > div { padding: 12px 22px; min-width: 0; }
+.parameter-summary > div + div { border-left: 1px solid var(--line); }
+.parameter-summary dt { font-size: 12px; font-weight: 600; color: var(--muted); }
+.parameter-summary dd { margin: 2px 0 0; font-size: 13px; line-height: 1.5; color: var(--ink); }
+/* Yapışık şeridin altında kalmasın diye klavyeyle odaklanan alanlar biraz aşağıda durur */
 .calculation-layout :is(.control, .btn, a, summary) { scroll-margin-top: 150px; }
 .parameter-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
 .input-panel { margin: 0; padding: 22px; border-top: 3px solid var(--tone); min-width: 0; }
@@ -427,14 +429,14 @@
 @media screen and (max-width: 639px) {
   .app-shell { --shell-pad: 16px; }
   .parameter-header { gap: 8px; }
-  /* Seçenek metni oranları içerir; dar ekranda etiket üste geçer ve seçili metin iki satıra kırılabilir */
-  .weight-set { flex-basis: 100%; grid-template-columns: minmax(0, 1fr); }
-  .select-face { display: flex; }
-  .select-wrap > select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-  /* WebKit, şeffaf <select>'in uzun metnini kutu dışına taşmış sayıp sayfayı genişletir; kırpılır.
-     Kırpma dış gölgeyi keseceği için odak çerçevesi içeriden çizilir. */
-  .select-wrap { overflow: hidden; border-radius: var(--radius-sm); }
-  .select-wrap:focus-within .select-face { box-shadow: inset 0 0 0 2px var(--accent); }
+  /* Dar ekranda iki seçim alt alta; etiketler aynı genişlikte, düğmeler kalan alanı eşit böler */
+  .parameter-choices { flex-basis: 100%; display: grid; gap: 8px; }
+  .choice { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); }
+  .choice .segmented { width: 100%; }
+  .choice .segmented button { flex: 1; }
+  .parameter-summary { grid-template-columns: minmax(0, 1fr); }
+  .parameter-summary > div { padding: 12px 16px; }
+  .parameter-summary > div + div { border-left: 0; border-top: 1px solid var(--line); }
   .app-header { padding: 18px 16px 0; }
   .app-brand img { width: 48px; height: 48px; }
   .app-nav .nav-link { padding: 10px 12px; }
@@ -546,6 +548,8 @@
   .decision-band > p { padding: 4px 12px; }
   .section-title h2 { font-size: 13px; }
   .section-title p { font-size: 9px; }
+  .parameter-summary > div { padding: 4px 12px; }
+  .parameter-summary dt, .parameter-summary dd { font-size: 9px; }
   .parameter-grid, .result-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
   .input-panel { padding: 10px 12px; }
   .input-panel > legend { font-size: 12px; margin-bottom: 8px; }
