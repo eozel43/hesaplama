@@ -342,7 +342,9 @@
   background: var(--info-soft); color: var(--ink); font-size: 14px;
 }
 .undo-bar .btn--link { font-size: 14px; font-weight: 700; }
-.weights-form { display: grid; gap: 14px; max-width: 420px; }
+.weights-sets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 24px 40px; max-width: 900px; }
+.weights-form { display: grid; gap: 14px; margin: 0; min-width: 0; }
+.weights-form > legend { font-size: 15px; font-weight: 700; margin-bottom: 4px; }
 .weights-form .weight-row { display: grid; grid-template-columns: 1fr 120px; align-items: center; gap: 12px; }
 .weights-form .control { text-align: right; }
 

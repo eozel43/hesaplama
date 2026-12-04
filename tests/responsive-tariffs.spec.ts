@@ -130,6 +130,42 @@ test('ağırlık seçimi hesaplamayı değiştirir', async ({ page }) => {
   await expect(page.locator('.total-value')).toHaveText('+19,70%');
 });
 
+test('eski kayıtta yeni oranlar eski sete yazılmışsa eski ve yeni ağırlıklar ayrışır', async ({ page }) => {
+  // Yeni ağırlık seti ayrı saklanmadan önceki kayıt: tek set var ve içinde yeni oranlar duruyor
+  const { NEW_WEIGHTS, ...legacy } = constants;
+  await signIn(page, { ...legacy, WEIGHTS: NEW_WEIGHTS });
+  await page.goto('/');
+  const weightsGroup = page.getByRole('group', { name: 'Ağırlıklar' });
+  const weightSummary = page.locator('.parameter-summary dd').first();
+  await expect(weightSummary).toHaveText('Yeni: Yakıt %39, TÜFE %25, Personel gideri %36');
+  await weightsGroup.getByRole('button', { name: 'Eski' }).click();
+  await expect(weightSummary).toHaveText('Eski: Yakıt %34, TÜFE %33, Personel gideri %33');
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('appConstants')!));
+  expect(saved.WEIGHTS).toEqual({ fuel: 0.34, tufe: 0.33, wage: 0.33 });
+  expect(saved.NEW_WEIGHTS).toEqual({ fuel: 0.39, tufe: 0.25, wage: 0.36 });
+
+  // Yönetim panelinde iki set ayrı ayrı düzenlenir; biri diğerini etkilemez
+  await page.getByRole('button', { name: 'Yönetim paneli' }).click();
+  await page.getByRole('tab', { name: 'Ağırlıklar' }).click();
+  const oldSet = page.getByRole('group', { name: 'Eski ağırlıklar' });
+  const newSet = page.getByRole('group', { name: 'Yeni ağırlıklar' });
+  await expect(oldSet.getByLabel('Yakıt ağırlığı (%)')).toHaveValue('34');
+  await expect(newSet.getByLabel('Yakıt ağırlığı (%)')).toHaveValue('39');
+  await newSet.getByLabel('Yakıt ağırlığı (%)').fill('40');
+  await expect(newSet).toContainText('Ağırlıkların toplamı %100 olmalıdır');
+  await expect(oldSet).not.toContainText('Ağırlıkların toplamı %100 olmalıdır');
+  await newSet.getByLabel('TÜFE ağırlığı (%)').fill('24');
+  await expect(newSet).not.toContainText('Ağırlıkların toplamı %100 olmalıdır');
+  await page.getByRole('button', { name: 'Hesaplama ekranı' }).click();
+  await expect(weightSummary).toHaveText('Eski: Yakıt %34, TÜFE %33, Personel gideri %33');
+  await page.getByRole('group', { name: 'Ağırlıklar' }).getByRole('button', { name: 'Yeni' }).click();
+  await expect(weightSummary).toHaveText('Yeni: Yakıt %40, TÜFE %24, Personel gideri %36');
+  // Taşınmış kayıtta düzenlemeler iki sete ayrı yazılır (signIn her yüklemede eski kaydı geri yazdığı için reload yerine kayıt okunur)
+  const edited = await page.evaluate(() => JSON.parse(localStorage.getItem('appConstants')!));
+  expect(edited.WEIGHTS).toEqual({ fuel: 0.34, tufe: 0.33, wage: 0.33 });
+  expect(edited.NEW_WEIGHTS).toEqual({ fuel: 0.4, tufe: 0.24, wage: 0.36 });
+});
+
 test('yeni sistemde öğrenci tarifeleri tam bilet üzerinden indirimli hesaplanır', async ({ page }) => {
   await signIn(page);
   await page.goto('/');

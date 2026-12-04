@@ -12,7 +12,10 @@ interface AppData {
     TARIFF_VERSION: string;
     TUIK_MOCK_DATA: Record<string, number>;
     ASGARI_UCRET_MOCK_DATA: Record<string, number>;
+    /** Eski sistem ağırlıkları (Yakıt %34, TÜFE %33, Personel gideri %33). */
     WEIGHTS: Record<CalculationCategory, number>;
+    /** Yeni sistem ağırlıkları (Yakıt %39, TÜFE %25, Personel gideri %36). */
+    NEW_WEIGHTS: Record<CalculationCategory, number>;
     TICKET_TYPES: Ticket[];
 }
 interface CalculationData { month1: string; year1: string; value1: string; month2: string; year2: string; value2: string; }
@@ -20,12 +23,13 @@ type PeriodField = keyof CalculationData;
 // Ağırlıklı katkı sonuca gömülmez; seçilen ağırlık setine göre ekranda hesaplanır.
 type CalculationResult = { isValid: true; change: number } | { isValid: false; error: string };
 type WeightSet = 'old' | 'new';
+const WEIGHT_SET_KEYS: Record<WeightSet, 'WEIGHTS' | 'NEW_WEIGHTS'> = { old: 'WEIGHTS', new: 'NEW_WEIGHTS' };
+const WEIGHT_SET_LABELS: Record<WeightSet, string> = { old: 'Eski ağırlıklar', new: 'Yeni ağırlıklar' };
 
 // --- CONSTANTS ---
 const INITIAL_DATA = constants as AppData & { DECISION_INFO: typeof constants.DECISION_INFO };
-const { TUIK_MOCK_DATA: INITIAL_TUIK, ASGARI_UCRET_MOCK_DATA: INITIAL_WAGE, WEIGHTS: INITIAL_WEIGHTS, TICKET_TYPES: INITIAL_TICKETS } = INITIAL_DATA;
+const { TUIK_MOCK_DATA: INITIAL_TUIK, ASGARI_UCRET_MOCK_DATA: INITIAL_WAGE, WEIGHTS: INITIAL_WEIGHTS, NEW_WEIGHTS: INITIAL_NEW_WEIGHTS, TICKET_TYPES: INITIAL_TICKETS } = INITIAL_DATA;
 const DECISION = constants.DECISION_INFO;
-const NEW_WEIGHTS: Record<CalculationCategory, number> = constants.NEW_WEIGHTS;
 
 const MONTH_NAMES = ["", "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
 const CATEGORY_LABELS: Record<CalculationCategory, string> = { fuel: 'Yakıt', tufe: 'TÜFE', wage: 'Personel gideri' };
@@ -128,8 +132,9 @@ function AdminPanel({ data, onUpdate }: { data: AppData, onUpdate: (newData: App
     const [seriesError, setSeriesError] = useState('');
     const [ticketForm, setTicketForm] = useState({ id: '', name: '', price: '', note: '' });
     const [ticketError, setTicketError] = useState('');
-    const [weightDrafts, setWeightDrafts] = useState<Record<CalculationCategory, string>>(() => ({
-        fuel: formatWeight(data.WEIGHTS.fuel), tufe: formatWeight(data.WEIGHTS.tufe), wage: formatWeight(data.WEIGHTS.wage),
+    const draftsFor = (w: Record<CalculationCategory, number>) => ({ fuel: formatWeight(w.fuel), tufe: formatWeight(w.tufe), wage: formatWeight(w.wage) });
+    const [weightDrafts, setWeightDrafts] = useState<Record<WeightSet, Record<CalculationCategory, string>>>(() => ({
+        old: draftsFor(data.WEIGHTS), new: draftsFor(data.NEW_WEIGHTS),
     }));
     const [undo, setUndo] = useState<{ message: string; snapshot: AppData } | null>(null);
     const baseId = useId();
@@ -166,14 +171,15 @@ function AdminPanel({ data, onUpdate }: { data: AppData, onUpdate: (newData: App
         commitDeletion({ ...newData, [target]: rest }, `${key} kaydı silindi.`);
     };
 
-    const handleWeightChange = (category: CalculationCategory, raw: string) => {
-        setWeightDrafts({ ...weightDrafts, [category]: raw });
+    const handleWeightChange = (set: WeightSet, category: CalculationCategory, raw: string) => {
+        setWeightDrafts({ ...weightDrafts, [set]: { ...weightDrafts[set], [category]: raw } });
         const percent = parseFloat(raw.replace(',', '.'));
         if (Number.isFinite(percent) && percent >= 0 && percent <= 100) {
-            commit({ ...newData, WEIGHTS: { ...newData.WEIGHTS, [category]: percent / 100 } });
+            const key = WEIGHT_SET_KEYS[set];
+            commit({ ...newData, [key]: { ...newData[key], [category]: percent / 100 } });
         }
     };
-    const weightTotal = (newData.WEIGHTS.fuel + newData.WEIGHTS.tufe + newData.WEIGHTS.wage) * 100;
+    const weightTotal = (set: WeightSet) => { const w = newData[WEIGHT_SET_KEYS[set]]; return (w.fuel + w.tufe + w.wage) * 100; };
 
     const handleTicketUpdate = () => {
         const price = parseFloat(ticketForm.price.replace(',', '.'));
@@ -252,17 +258,25 @@ function AdminPanel({ data, onUpdate }: { data: AppData, onUpdate: (newData: App
                         </div>
                     </>
                 ) : activeTab === 'weights' ? (
-                    <div className="weights-form">
-                        {(Object.keys(CATEGORY_LABELS) as CalculationCategory[]).map(w => (
-                            <div key={w} className="weight-row">
-                                <label htmlFor={`${baseId}-w-${w}`} className="field-label">{CATEGORY_LABELS[w]} ağırlığı (%)</label>
-                                <input id={`${baseId}-w-${w}`} className="control" type="text" inputMode="decimal" value={weightDrafts[w]} onChange={e => handleWeightChange(w, e.target.value)} />
-                            </div>
-                        ))}
-                        <p className="field-hint">Toplam: <strong>%{weightTotal.toLocaleString('tr-TR', { maximumFractionDigits: 2 })}</strong></p>
-                        {Math.abs(weightTotal - 100) > 0.01 && (
-                            <p className="alert alert--warning" role="status"><AlertTriangle aria-hidden="true" />Ağırlıkların toplamı %100 olmalıdır. Hesaplama, toplam %100 olana kadar tutarsız sonuç verir.</p>
-                        )}
+                    <div className="weights-sets">
+                        {(['old', 'new'] as WeightSet[]).map(set => {
+                            const total = weightTotal(set);
+                            return (
+                                <fieldset key={set} className="weights-form">
+                                    <legend>{WEIGHT_SET_LABELS[set]}</legend>
+                                    {(Object.keys(CATEGORY_LABELS) as CalculationCategory[]).map(w => (
+                                        <div key={w} className="weight-row">
+                                            <label htmlFor={`${baseId}-w-${set}-${w}`} className="field-label">{CATEGORY_LABELS[w]} ağırlığı (%)</label>
+                                            <input id={`${baseId}-w-${set}-${w}`} className="control" type="text" inputMode="decimal" value={weightDrafts[set][w]} onChange={e => handleWeightChange(set, w, e.target.value)} />
+                                        </div>
+                                    ))}
+                                    <p className="field-hint">Toplam: <strong>%{total.toLocaleString('tr-TR', { maximumFractionDigits: 2 })}</strong></p>
+                                    {Math.abs(total - 100) > 0.01 && (
+                                        <p className="alert alert--warning" role="status"><AlertTriangle aria-hidden="true" />Ağırlıkların toplamı %100 olmalıdır. Hesaplama, toplam %100 olana kadar tutarsız sonuç verir.</p>
+                                    )}
+                                </fieldset>
+                            );
+                        })}
                     </div>
                 ) : (
                     <>
@@ -460,7 +474,7 @@ function LoginComponent({ onLogin }: { onLogin: (u: string, p: string) => boolea
 
 // --- APP ---
 function App() {
-    const [appData, setAppData] = useState<AppData>({ TARIFF_VERSION: constants.TARIFF_VERSION, TUIK_MOCK_DATA: INITIAL_TUIK, ASGARI_UCRET_MOCK_DATA: INITIAL_WAGE, WEIGHTS: INITIAL_WEIGHTS, TICKET_TYPES: INITIAL_TICKETS });
+    const [appData, setAppData] = useState<AppData>({ TARIFF_VERSION: constants.TARIFF_VERSION, TUIK_MOCK_DATA: INITIAL_TUIK, ASGARI_UCRET_MOCK_DATA: INITIAL_WAGE, WEIGHTS: INITIAL_WEIGHTS, NEW_WEIGHTS: INITIAL_NEW_WEIGHTS, TICKET_TYPES: INITIAL_TICKETS });
     const [view, setView] = useState<'calc' | 'admin' | 'dengeleme'>('calc');
     const [isDark, setIsDark] = useState(() => localStorage.getItem('theme') === 'dark');
     const [auth, setAuth] = useState({ isAuth: false, isAdmin: false });
@@ -470,7 +484,7 @@ function App() {
     // Varsayılan: yeni ağırlıklar ve 02.12.2026 Meclis kararıyla gelen yeni tarife sistemi.
     const [weightSet, setWeightSet] = useState<WeightSet>('new');
     const [tariffSystem, setTariffSystem] = useState<TariffSystem>('new');
-    const weights = weightSet === 'new' ? NEW_WEIGHTS : appData.WEIGHTS;
+    const weights = appData[WEIGHT_SET_KEYS[weightSet]];
     const weightSummary = `${weightSet === 'new' ? 'Yeni' : 'Eski'}: ${describeWeights(weights)}`;
 
     useEffect(() => {
@@ -488,6 +502,14 @@ function App() {
                     ...savedTickets.filter(saved => !INITIAL_TICKETS.some(ticket => ticket.id === saved.id)),
                 ];
                 parsed.TARIFF_VERSION = constants.TARIFF_VERSION;
+                changed = true;
+            }
+            // Yeni ağırlık seti ayrı kaydedilmeden önceki verilerde tek bir ağırlık seti vardı ve kimi tarayıcılarda
+            // yeni oranlar (39/25/36) bu sete yazılmıştı; "Eski" ile "Yeni" aynı görünüyordu. Eski set resmi
+            // oranlara (34/33/33) döner, yeni set ayrı kaydedilir.
+            if (!parsed.NEW_WEIGHTS) {
+                parsed.WEIGHTS = INITIAL_WEIGHTS;
+                parsed.NEW_WEIGHTS = INITIAL_NEW_WEIGHTS;
                 changed = true;
             }
             if (parsed.TUIK_MOCK_DATA) {
