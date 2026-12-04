@@ -91,3 +91,23 @@ jobs:
         with:
           name: playwright-report-${{ matrix.browser }}
           path: playwright-report
+
+  # Testler üç tarayıcıda da geçince Netlify'da üretim yayınını başlatır.
+  # Netlify'ın GitHub bağlantısı gönderimleri her zaman almadığı için yayın buradan garantilenir.
+  # Adres, GitHub deposundaki NETLIFY_BUILD_HOOK gizli değerinde (secret) durur.
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Trigger Netlify production deploy
+        env:
+          NETLIFY_BUILD_HOOK: ${{ secrets.NETLIFY_BUILD_HOOK }}
+        run: |
+          if [ -z "$NETLIFY_BUILD_HOOK" ]; then
+            echo "::error::NETLIFY_BUILD_HOOK secret tanımlı değil"
+            exit 1
+          fi
+          curl --fail --silent --show-error -X POST -d '{}' \
+            "$NETLIFY_BUILD_HOOK?trigger_branch=main&trigger_title=GitHub+Actions:+${GITHUB_SHA::7}"
+          echo "Netlify yayını tetiklendi (${GITHUB_SHA::7})"
