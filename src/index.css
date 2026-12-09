@@ -547,6 +547,8 @@
    Print — A4 landscape calculation sheet
 ------------------------------------------------------------------- */
 @media print {
+  /* Netlify ücretsiz planda sayfanın sonuna "Powered by Netlify" rozeti (iframe) ekler; baskıda görünmez. */
+  #nl-badge-frame, #nl-hud-frame { display: none !important; }
   @page {
     size: A4 landscape;
     margin: 12mm 12mm 14mm;

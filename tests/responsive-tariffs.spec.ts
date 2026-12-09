@@ -457,3 +457,22 @@ test('çıkış yönetim verilerini silmez', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Sisteme giriş' })).toBeVisible();
   expect(await page.evaluate(() => [localStorage.getItem('isAuth'), localStorage.getItem('appConstants') !== null])).toEqual([null, true]);
 });
+
+test('Netlify "Powered by Netlify" rozeti baskıda görünmez', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/');
+  // Netlify'ın ücretsiz planda eklediği iframe'in aynısı (kimlik ve satır içi stil Netlify betiğinden).
+  await page.evaluate(() => {
+    const frame = document.createElement('iframe');
+    frame.id = 'nl-badge-frame';
+    frame.title = 'Powered by Netlify';
+    frame.style.cssText = 'position:fixed;bottom:0;right:0;border:0;width:216px;height:92px;z-index:2147483645;';
+    document.body.appendChild(frame);
+  });
+  const badge = page.locator('#nl-badge-frame');
+  await expect(badge).toBeVisible();
+  await page.emulateMedia({ media: 'print' });
+  await expect(badge).toBeHidden();
+  await page.emulateMedia({ media: 'screen' });
+  await expect(badge).toBeVisible();
+});
