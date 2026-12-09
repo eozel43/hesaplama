@@ -254,6 +254,26 @@
 /* Yapışık şeridin altında kalmasın diye klavyeyle odaklanan alanlar biraz aşağıda durur */
 .calculation-layout :is(.control, .btn, a, summary) { scroll-margin-top: 150px; }
 .parameter-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+/* Refah payı: oran alanı ve yuvarlama seçimi yan yana, dar ekranda alt alta */
+.welfare-percent { width: 8.5rem; }
+/* Şeritte başlık + özet solda esner, oran ve yuvarlama sağda kalır */
+.welfare-bar .section-title { flex: 1 1 18rem; min-width: 0; }
+.welfare-summary { max-width: 62ch; }
+.welfare-error { margin-top: -12px; }
+/* Açıklamalı seçim: açıklama düğmelerin hemen altında; etiket düğmelerle aynı hizada */
+.choice--hinted { align-items: flex-start; }
+.choice--hinted > .field-label { line-height: 42px; }
+.choice-body { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; width: 21rem; }
+.choice-hint { margin: 0; }
+.welfare-bar .parameter-choices { align-items: flex-start; }
+.welfare-all { padding: 0 24px 14px; font-size: 14px; font-weight: 600; }
+.welfare-actions, .table-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.welfare-warning { margin: 0 24px 14px; }
+.tariff-comparison tbody th small.is-warning { color: var(--warning); font-weight: 600; }
+.welfare-check { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; }
+.welfare-check input { width: 18px; height: 18px; flex: none; accent-color: var(--brand); cursor: pointer; }
+.tariff-comparison tr.is-excluded :is(th, td) { color: var(--muted); }
+.tariff-comparison tr.is-excluded .applied-price { background: transparent; font-weight: 500; }
 .input-panel { margin: 0; padding: 22px; border-top: 3px solid var(--tone); min-width: 0; }
 .input-panel[data-tone="fuel"] { --tone: var(--tone-fuel); }
 .input-panel[data-tone="tufe"] { --tone: var(--tone-tufe); }
@@ -293,7 +313,8 @@
 .comparison-scroll { overflow-x: auto; max-width: 100%; overscroll-behavior-x: contain; }
 .comparison-hint { display: none; font-size: 12px; color: var(--muted); padding: 0 18px 12px; }
 .tariff-comparison table { width: 100%; min-width: 690px; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
-.tariff-comparison th, .tariff-comparison td { text-align: right; vertical-align: middle; padding: 13px 20px; border-bottom: 1px solid var(--line); }
+/* Ücret sütunları (başlıkları dahil) ekranda ve baskıda ortalı; biniş türü sütunu sola dayalı */
+.tariff-comparison th, .tariff-comparison td { text-align: center; vertical-align: middle; padding: 13px 20px; border-bottom: 1px solid var(--line); }
 .tariff-comparison th:first-child { text-align: left; width: 34%; }
 .tariff-comparison thead th { background: var(--surface-sunken); color: var(--muted); font-size: 12px; font-weight: 600; }
 .tariff-comparison tbody th { font-weight: 500; }
@@ -439,6 +460,14 @@
   .parameter-summary { grid-template-columns: minmax(0, 1fr); }
   .parameter-summary > div { padding: 12px 16px; }
   .parameter-summary > div + div { border-left: 0; border-top: 1px solid var(--line); }
+  /* Refah payı şeridi: etiket sütunu dar, uzun etiket iki satıra iner; düğmeler metne göre paylaşır */
+  .welfare-bar .choice { grid-template-columns: 6em minmax(0, 1fr); }
+  .welfare-bar .segmented button { flex: 1 1 auto; white-space: nowrap; padding-inline: 10px; }
+  .welfare-percent { width: 100%; }
+  .choice-body { width: auto; align-items: stretch; }
+  .choice--hinted > .field-label { line-height: 1.3; padding-top: 12px; }
+  .welfare-all { padding: 0 18px 12px; }
+  .welfare-warning { margin: 0 18px 12px; }
   .app-header { padding: 18px 16px 0; }
   .app-brand img { width: 48px; height: 48px; }
   .app-nav .nav-link { padding: 10px 12px; }
@@ -577,6 +606,9 @@
   .total-summary p { font-size: 9px; }
   .total-summary .total-value { font-size: 24px; }
   .tariff-comparison { break-before: page; break-inside: auto; border-radius: 0; }
+  /* Refah payı sayfasında tablo, oran bilgisinin hemen altında aynı sayfaya basılır */
+  .welfare-layout .tariff-comparison { break-before: auto; }
+  .welfare-error { margin-top: 0; }
   .table-heading { padding: 10px 0; }
   .table-heading h2 { font-size: 14px; }
   .table-heading p, .table-footnote { font-size: 9px; }

@@ -1,5 +1,24 @@
 import { test, expect } from '@playwright/test';
-import { STUDENT_DISCOUNTS, discountedFare, nonKart43Surcharge, roundToLira } from '../src/lib/tariffRules';
+import { STUDENT_DISCOUNTS, addWelfareShare, discountedFare, nonKart43Surcharge, roundToHalfLira, roundToLira, roundWelfare } from '../src/lib/tariffRules';
+
+test('Refah payı: oran eklenir, tam TL veya 0,50 katına yuvarlanır', () => {
+  expect(addWelfareShare(40, 5)).toBe(42);
+  expect(addWelfareShare(42, 6)).toBeCloseTo(44.52, 10);
+  expect(roundWelfare(44.52, 'lira')).toBe(45);
+  expect(roundWelfare(44.49, 'lira')).toBe(44);
+  expect(roundWelfare(44.52, 'half')).toBe(44.5);
+  const halfCases: [number, number][] = [[41.2, 41], [41.24, 41], [41.25, 41.5], [41.3, 41.5], [41.74, 41.5], [41.75, 42], [41.8, 42], [42, 42]];
+  for (const [value, rounded] of halfCases) expect(roundToHalfLira(value), `${value}`).toBe(rounded);
+});
+
+test('Refah payı: öğrenci ücretleri tablodaki refah paylı tam biletin indirimlisidir', () => {
+  // Uygulanacak tam bilet 39 TL, %6 refah payı → 41,34; ilkokul-lise %40 indirimli 24,80 → 25.
+  const fullWithShare = addWelfareShare(39, 6);
+  expect(fullWithShare).toBeCloseTo(41.34, 10);
+  expect(discountedFare(fullWithShare, 40)).toBeCloseTo(24.804, 10);
+  expect(roundWelfare(discountedFare(fullWithShare, 40), 'lira')).toBe(25);
+  expect(roundWelfare(discountedFare(fullWithShare, 20), 'lira')).toBe(33); // 33,072
+});
 
 test('Kart-43 dışı ek ücret, EÜTS tablosundaki dilimlere uyar', () => {
   const cases: [number, number][] = [

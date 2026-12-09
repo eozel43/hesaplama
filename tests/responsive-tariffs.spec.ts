@@ -77,6 +77,178 @@ for (const width of [320, 390, 768, 1280]) {
   });
 }
 
+for (const width of [390, 1280]) {
+  test(`refah payı sayfası uygulanacak ücretlere oran ekleyip yuvarlar (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await signIn(page);
+    await page.goto('/');
+    const nav = page.getByRole('navigation', { name: 'Ana menü' });
+    await expect(nav.getByRole('button').nth(1)).toHaveText('Refah payı');
+    // Hesaplama yapılmadan sayfa, hesaplama ekranına yönlendirir.
+    await nav.getByRole('button', { name: 'Refah payı', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Önce hesaplama yapın' })).toBeVisible();
+    await page.getByRole('button', { name: 'Hesaplama ekranına git' }).click();
+
+    const values = page.locator('.period input');
+    for (const [index, input] of (await values.all()).entries()) await input.fill(index % 2 ? '110' : '100');
+    await page.getByRole('button', { name: 'Senaryoyu hesapla' }).click();
+    const applied = await page.locator('.tariff-comparison tbody tr .applied-price').allTextContents();
+
+    // Hesaplama ekranındaki tarife yansımaları tablosu da Excel olarak indirilebilir.
+    const [calcDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Excel olarak indir' }).click(),
+    ]);
+    expect(calcDownload.suggestedFilename()).toMatch(/^tarife-yansimalari-\d{4}-\d{2}-\d{2}\.xlsx$/);
+    await calcDownload.saveAs(`tmp/tarife-yansimalari-${width}.xlsx`);
+    expect(readFileSync(`tmp/tarife-yansimalari-${width}.xlsx`).subarray(0, 2).toString()).toBe('PK');
+
+    await nav.getByRole('button', { name: 'Refah payı', exact: true }).click();
+    const rows = page.locator('.tariff-comparison tbody tr');
+    await expect(rows).toHaveCount(applied.length);
+    // Oran girilmeden uygulanacak ücretler aynen görülür.
+    expect(await rows.locator('td:nth-of-type(1)').allTextContents()).toEqual(applied);
+    expect(await rows.locator('.applied-price').allTextContents()).toEqual(applied);
+
+    // %0 refah payında öğrenci ücretleri de hesaplama ekranındaki uygulanacak ücrette kalır.
+    for (const index of [2, 5]) await expect(rows.nth(index).locator('td').nth(1)).toHaveText('—');
+
+    // Tam bilet 42,00 → %6 refah payı → 44,52
+    await page.getByLabel('Refah payı oranı').fill('6');
+    await expect(rows.first().locator('td').nth(1)).toHaveText('44,52');
+    await expect(rows.first().locator('.applied-price')).toHaveText('45,00');
+    await expect(rows.nth(3).locator('.applied-price')).toHaveText('54,00'); // 45 + 9 EÜTS ek ücreti
+    // Öğrenci tarifeleri tablodaki refah paylı tam bilete bağlı: 42 × 1,06 = 44,52;
+    // ilkokul-lise %40 indirimli 26,712 → 27, üniversite %20 indirimli 35,616 → 36.
+    await expect(rows.nth(2).locator('td').nth(1)).toHaveText('26,71');
+    await expect(rows.nth(2).locator('.applied-price')).toHaveText('27,00');
+    await expect(rows.nth(5).locator('td').nth(1)).toHaveText('35,62');
+    await expect(rows.nth(5).locator('.applied-price')).toHaveText('36,00');
+    // Seçilen yuvarlamanın açıklaması, seçenek düğmelerinin hemen altında (sabit şeridin içinde) görünür.
+    const hint = page.locator('.welfare-bar .choice-hint');
+    await expect(hint).toHaveText("Küsurat 0,50 TL ve üzerindeyse bir üst, altındaysa bir alt tam TL'ye yuvarlanır.");
+    const below = () => page.evaluate(() => {
+      const seg = document.querySelector('.welfare-bar .choice--hinted .segmented')!.getBoundingClientRect();
+      const h = document.querySelector('.welfare-bar .choice-hint')!.getBoundingClientRect();
+      return h.top >= seg.bottom && h.top - seg.bottom < 12 && Math.abs(h.left - seg.left) < 1;
+    });
+    expect(await below()).toBe(true);
+    await page.getByRole('button', { name: '0,50 TL katları' }).click();
+    await expect(hint).toContainText('En yakın 0,50 TL katına yuvarlanır');
+    expect(await below()).toBe(true);
+    await expect(rows.first().locator('.applied-price')).toHaveText('44,50');
+    await expect(rows.nth(3).locator('.applied-price')).toHaveText('53,50');
+    await expect(rows.nth(2).locator('.applied-price')).toHaveText('26,50');
+    await expect(rows.nth(5).locator('.applied-price')).toHaveText('35,50');
+
+    // Biniş türü seçimi: varsayılan olarak öğrenci tarifeleri (02.12.2026 Meclis kararı) hariç hepsi seçili.
+    const checks = page.locator('.tariff-comparison tbody input[type="checkbox"]');
+    const allCheck = page.getByRole('checkbox', { name: 'Tüm biniş türlerine refah payı ekle' });
+    const studentRows = [2, 5]; // İlkokul-Lise Biniş, Üniversite Öğrenci Biniş
+    const warning = page.locator('.welfare-warning');
+    await expect(checks).toHaveCount(applied.length);
+    for (const [index, check] of (await checks.all()).entries()) {
+      if (studentRows.includes(index)) await expect(check).not.toBeChecked();
+      else await expect(check).toBeChecked();
+    }
+    // Seçili değilken öğrenci tarifeleri, refah paylı tam bilete göre Meclis kararıyla otomatik hesaplanır.
+    await expect(rows.nth(2)).toContainText('Meclis kararı: refah paylı tam biletin (44,52) %40 indirimlisi');
+    await expect(rows.nth(5)).toContainText('Meclis kararı: refah paylı tam biletin (44,52) %20 indirimlisi');
+    await expect(warning).toHaveCount(0);
+    // Özet yazısı sabit şeritte, "Refah payı" başlığının altında durur.
+    const summary = page.locator('.welfare-bar .section-title h2 + .welfare-summary');
+    await expect(summary).toContainText('9 biniş türünden seçilen 7 tanesinin uygulanacak ücretine %6,00 refah payı eklenmiştir.');
+    await expect(page.locator('.tariff-comparison .table-heading p')).toHaveCount(0);
+    await expect(allCheck).not.toBeChecked();
+    expect(await allCheck.evaluate(el => (el as HTMLInputElement).indeterminate)).toBe(true);
+
+    // Öğrenci tarifesi seçilirse refah payı eklenir ama uyarı verilir.
+    // Öğrenci tarifesine refah payı doğrudan eklenince (26,50 → 25 × 1,06 = 26,50) uyarı çıkar.
+    await rows.nth(2).getByRole('checkbox').check();
+    await expect(rows.nth(2).locator('td').nth(1)).toHaveText('26,50');
+    await expect(warning).toBeVisible();
+    await expect(warning).toContainText('İlkokul-Lise Biniş için refah payı seçildi.');
+    await expect(warning).toContainText('02.12.2026 tarihli Meclis kararına göre');
+    await expect(rows.nth(2)).toContainText('Uyarı: Meclis kararına göre refah payı eklenmez');
+    await rows.nth(5).getByRole('checkbox').check();
+    await expect(warning).toContainText('İlkokul-Lise Biniş ve Üniversite Öğrenci Biniş için refah payı seçildi.');
+    await expect(allCheck).toBeChecked();
+    await rows.nth(2).getByRole('checkbox').uncheck();
+    await rows.nth(5).getByRole('checkbox').uncheck();
+    await expect(warning).toHaveCount(0);
+
+    // İşareti kaldırılan tür uygulanacak ücrette kalır.
+    await rows.nth(1).getByRole('checkbox').uncheck();
+    await expect(rows.nth(1).locator('.applied-price')).toHaveText(applied[1]);
+    await expect(rows.nth(1).locator('td').nth(1)).toHaveText('—');
+    await expect(rows.nth(1)).toContainText('Refah payı eklenmiyor');
+    // Tam bilet seçili olmasa da Kart-43 dışı, refah paylı tam bilet üzerinden hesaplanmaya devam eder.
+    await rows.first().getByRole('checkbox').uncheck();
+    await expect(rows.first().locator('.applied-price')).toHaveText('42,00');
+    await expect(rows.nth(3).locator('.applied-price')).toHaveText('53,50');
+    // Tam bilete refah payı eklenmeyince öğrenci tarifeleri de uygulanacak ücrette kalır.
+    for (const index of studentRows) {
+      await expect(rows.nth(index).locator('.applied-price')).toHaveText(applied[index]);
+      await expect(rows.nth(index).locator('td').nth(1)).toHaveText('—');
+    }
+    await expect(rows.nth(2)).toContainText('Meclis kararı: Eşel Mobil tam biletin %40 indirimlisi; tam bilete refah payı eklenmedi');
+    await rows.first().getByRole('checkbox').check();
+    await expect(rows.first().locator('.applied-price')).toHaveText('44,50');
+    await expect(rows.nth(2).locator('.applied-price')).toHaveText('26,50');
+
+    // Ayarlar sayfa değişince korunur.
+    await nav.getByRole('button', { name: 'Hesaplama ekranı', exact: true }).click();
+    await nav.getByRole('button', { name: 'Refah payı', exact: true }).click();
+    await expect(page.getByLabel('Refah payı oranı')).toHaveValue('6');
+    await expect(page.getByRole('button', { name: '0,50 TL katları' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(rows.nth(1).getByRole('checkbox')).not.toBeChecked();
+    await expect(rows.nth(2).getByRole('checkbox')).not.toBeChecked();
+    await allCheck.check();
+    for (const check of await checks.all()) await expect(check).toBeChecked();
+    await expect(warning).toBeVisible();
+    await rows.nth(1).getByRole('checkbox').uncheck();
+
+    // Excel indirme: tarife adlarıyla birlikte tüm hesaplanan değerler.
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Excel olarak indir' }).click(),
+    ]);
+    expect(download.suggestedFilename()).toMatch(/^refah-payi-ucretleri-\d{4}-\d{2}-\d{2}\.xlsx$/);
+    await download.saveAs(`tmp/refah-${width}.xlsx`);
+    const bytes = readFileSync(`tmp/refah-${width}.xlsx`);
+    expect(bytes.subarray(0, 2).toString()).toBe('PK');
+
+    await page.getByLabel('Refah payı oranı').fill('abc');
+    await expect(page.getByRole('alert')).toContainText('Refah payı bir sayı olmalıdır');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.getByLabel('Refah payı oranı').fill('6');
+    await page.screenshot({ path: `tmp/refah-${width}.png`, fullPage: true });
+
+    // Ücret sütunları ve başlıkları ekranda (tablo düzeninde) ve baskıda ortalıdır; biniş türü sola dayalıdır.
+    const alignments = () => page.evaluate(() => [...document.querySelectorAll('.tariff-comparison tr')].map(tr =>
+      [...tr.children].map(c => getComputedStyle(c).textAlign)));
+    const expectCentered = (cells: string[][]) => {
+      for (const row of cells) { expect(row[0]).toBe('left'); expect(row.slice(1).every(a => a === 'center')).toBe(true); }
+    };
+    if (width >= 640) expectCentered(await alignments());
+    await page.emulateMedia({ media: 'print' });
+    expectCentered(await alignments());
+    if (width === 1280) await page.screenshot({ path: 'tmp/refah-print.png', fullPage: true });
+    await page.emulateMedia({ media: 'screen' });
+
+    // Oran ve yuvarlama şeridi kaydırınca üstte kalır ve kullanılabilir.
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const bar = page.locator('.welfare-bar');
+    await expect(bar).toHaveClass(/is-stuck/);
+    await expect.poll(() => bar.evaluate(el => Math.round(el.getBoundingClientRect().top))).toBeLessThanOrEqual(0);
+    await expect(page.getByLabel('Refah payı oranı')).toBeInViewport();
+    await expect(page.locator('.welfare-summary')).toBeInViewport();
+    await page.getByLabel('Refah payı oranı').fill('7');
+    await expect(rows.first().locator('td').nth(1)).toHaveText('44,94');
+    await page.screenshot({ path: `tmp/refah-sticky-${width}.png` });
+  });
+}
+
 test('eksik kalem varken toplam ve tarife yansıması üretilmez', async ({ page }) => {
   await signIn(page);
   await page.goto('/');

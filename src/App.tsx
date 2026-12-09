@@ -1,9 +1,13 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Calculator, Info, LogOut, Moon, Printer, Sun } from 'lucide-react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
+import { AlertTriangle, Calculator, FileSpreadsheet, Info, LogOut, Moon, Printer, Sun } from 'lucide-react';
 import logo from './assets/logo.webp';
 import constants from './data/constants.json';
 import TarifeDengeleme from './TarifeDengeleme';
-import { FULL_FARE_TICKET_ID, NON_KART43_BANDS, NON_KART43_TICKET_ID, STUDENT_DISCOUNTS, type TariffSystem, discountedFare, nonKart43Surcharge, roundToLira } from './lib/tariffRules';
+import RefahPayi from './RefahPayi';
+import ChoiceGroup from './components/ChoiceGroup';
+import StickyBar from './components/StickyBar';
+import { type XlsxCell, downloadXlsx } from './lib/xlsx';
+import { FULL_FARE_TICKET_ID, NON_KART43_BANDS, NON_KART43_TICKET_ID, STUDENT_DISCOUNTS, type TariffSystem, WELFARE_DEFAULT_EXCLUDED, type WelfareRounding, discountedFare, nonKart43Surcharge, roundToLira } from './lib/tariffRules';
 
 // --- TYPES ---
 type CalculationCategory = 'fuel' | 'tufe' | 'wage';
@@ -78,37 +82,6 @@ function SurchargeTable() {
             ))}
         </div>
     );
-}
-
-// İki seçenekli ayar: etiket solda, seçenekler düğme olarak hep görünür (tek dokunuşla seçim).
-function ChoiceGroup<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { value: T; label: string }[]; onChange: (value: T) => void }) {
-    const id = useId();
-    return (
-        <div className="choice">
-            <span className="field-label" id={id}>{label}</span>
-            <div className="segmented" role="group" aria-labelledby={id}>
-                {options.map(o => <button key={o.value} type="button" aria-pressed={value === o.value} onClick={() => onChange(o.value)}>{o.label}</button>)}
-            </div>
-        </div>
-    );
-}
-
-// Sayfa kaydırılınca üstte sabit kalan şerit. Yapıştığı anda `is-stuck` alır (alt çizgi, sıkı düzen).
-// top: -1px olduğu için yapışınca 1px görünüm dışına taşar; gözlemci bunu yakalar.
-function StickyBar({ className, children }: { className: string; children: React.ReactNode }) {
-    const ref = useRef<HTMLDivElement>(null);
-    const [stuck, setStuck] = useState(false);
-    useEffect(() => {
-        const el = ref.current;
-        if (!el || typeof IntersectionObserver === 'undefined') return;
-        const observer = new IntersectionObserver(
-            ([entry]) => setStuck(entry.intersectionRatio < 1 && entry.boundingClientRect.top <= 0),
-            { threshold: [1] },
-        );
-        observer.observe(el);
-        return () => observer.disconnect();
-    }, []);
-    return <div ref={ref} className={`${className}${stuck ? ' is-stuck' : ''}`}>{children}</div>;
 }
 
 // --- ADMIN PANEL ---
@@ -475,7 +448,11 @@ function LoginComponent({ onLogin }: { onLogin: (u: string, p: string) => boolea
 // --- APP ---
 function App() {
     const [appData, setAppData] = useState<AppData>({ TARIFF_VERSION: constants.TARIFF_VERSION, TUIK_MOCK_DATA: INITIAL_TUIK, ASGARI_UCRET_MOCK_DATA: INITIAL_WAGE, WEIGHTS: INITIAL_WEIGHTS, NEW_WEIGHTS: INITIAL_NEW_WEIGHTS, TICKET_TYPES: INITIAL_TICKETS });
-    const [view, setView] = useState<'calc' | 'admin' | 'dengeleme'>('calc');
+    const [view, setView] = useState<'calc' | 'refah' | 'admin' | 'dengeleme'>('calc');
+    // Sayfalar arasında geçince kaybolmasın diye refah payı ayarları burada tutulur.
+    const [welfarePercent, setWelfarePercent] = useState('');
+    const [welfareRounding, setWelfareRounding] = useState<WelfareRounding>('lira');
+    const [welfareExcluded, setWelfareExcluded] = useState<string[]>(WELFARE_DEFAULT_EXCLUDED);
     const [isDark, setIsDark] = useState(() => localStorage.getItem('theme') === 'dark');
     const [auth, setAuth] = useState({ isAuth: false, isAdmin: false });
     const [inputs, setInputs] = useState<Record<CalculationCategory, CalculationData>>(initialInputs);
@@ -632,10 +609,53 @@ function App() {
         });
     }, [appData.TICKET_TYPES, totalChange, tariffSystem]);
 
+    // Tarife yansımaları tablosunu, hesaplamanın dayanağı olan kalemlerle birlikte Excel'e aktarır.
+    const exportTariffXlsx = () => {
+        const date = new Date();
+        const period = (m: string, y: string) => m && y ? `${MONTH_NAMES[Number(m)]} ${y}` : '';
+        const categoryRows: XlsxCell[][] = (Object.keys(CATEGORY_LABELS) as CalculationCategory[]).map(cat => {
+            const r = results[cat];
+            const d = inputs[cat];
+            const change = r && r.isValid ? r.change : null;
+            return [CATEGORY_LABELS[cat], period(d.month1, d.year1), Number(d.value1) || null, period(d.month2, d.year2), Number(d.value2) || null,
+                change, weights[cat] * 100, change === null ? null : change * weights[cat]];
+        });
+        const tariffTable: XlsxCell[][] = tariffRows.map(t => {
+            const diff = t.newPrice - t.price;
+            return [t.name, 'rule' in t ? t.rule : t.id === NON_KART43_TICKET_ID ? 'Tam bilet uygulanacak ücreti + EÜTS ek ücreti' : '',
+                t.price, t.rawPrice, t.newPrice, diff, (diff / t.price) * 100];
+        });
+        const rowsOut: XlsxCell[][] = [
+            ['Eşel Mobil Hesaplama Cetveli – Tarife yansımaları'],
+            ['Düzenlenme tarihi', today()],
+            ['Ağırlıklar', weightSummary],
+            ['Tarife sistemi', TARIFF_SYSTEM_HINTS[tariffSystem]],
+            ['Ağırlıklı toplam değişim (%)', totalChange],
+            [],
+            ['Kalem', 'Başlangıç dönemi', 'Başlangıç değeri', 'Bitiş dönemi', 'Bitiş değeri', 'Değişim (%)', 'Ağırlık (%)', 'Ağırlıklı katkı (%)'],
+            ...categoryRows,
+            [],
+            ['Biniş türü', 'Kural', 'Mevcut ücret (TL)', 'Hesaplanan ücret (TL)', 'Uygulanacak ücret (TL)', 'Değişim (TL)', 'Değişim (%)'],
+            ...tariffTable,
+            [],
+            ["Uygulanacak ücret, hesaplanan ücretin Meclis kararına göre tam TL'ye yuvarlanmış halidir; tek başına yeni bir tarife kararı değildir."],
+            ['Kart-43 dışındaki kartlarla biniş ücreti, tam bilet uygulanacak ücretine EÜTS ek ücret tablosundaki tutar eklenerek bulunur.'],
+        ];
+        const tariffHeaderRow = 7 + categoryRows.length + 1;
+        const stamp = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+        downloadXlsx(`tarife-yansimalari-${stamp}.xlsx`, {
+            name: 'Tarife yansımaları',
+            rows: rowsOut,
+            boldRows: [0, 6, tariffHeaderRow],
+            columnWidths: [34, 40, 18, 21, 22, 14, 13, 20],
+        });
+    };
+
     if (!auth.isAuth) return <LoginComponent onLogin={handleLogin} />;
 
     const navItems = [
         { id: 'calc' as const, label: 'Hesaplama ekranı' },
+        { id: 'refah' as const, label: 'Refah payı' },
         { id: 'dengeleme' as const, label: 'Tarife dengeleme' },
         ...(auth.isAdmin ? [{ id: 'admin' as const, label: 'Yönetim paneli' }] : []),
     ];
@@ -670,6 +690,9 @@ function App() {
                 <main key={view} className="view-enter">
                     {view === 'admin' ? (
                         <AdminPanel data={appData} onUpdate={d => { setAppData(d); localStorage.setItem('appConstants', JSON.stringify(d)); }} />
+                    ) : view === 'refah' ? (
+                        <RefahPayi rows={isComplete ? tariffRows : null} percent={welfarePercent} onPercentChange={setWelfarePercent}
+                            rounding={welfareRounding} onRoundingChange={setWelfareRounding} excluded={welfareExcluded} onExcludedChange={setWelfareExcluded} onGoToCalculation={() => setView('calc')} />
                     ) : view === 'dengeleme' ? (
                         <TarifeDengeleme defaultIncreaseRate={totalChange > 0 ? totalChange : 0} />
                     ) : (
@@ -745,7 +768,10 @@ function App() {
                                                     <h2 id="tariff-heading">Tarife yansımaları</h2>
                                                     <p>Mevcut tarife ile hesaplanan senaryonun karşılaştırması. Tutarlar TL cinsindendir.</p>
                                                 </div>
-                                                <button type="button" onClick={() => window.print()} className="btn btn--primary print:hidden"><Printer aria-hidden="true" />Yazdır</button>
+                                                <div className="table-actions print:hidden">
+                                                    <button type="button" onClick={exportTariffXlsx} className="btn btn--secondary"><FileSpreadsheet aria-hidden="true" />Excel olarak indir</button>
+                                                    <button type="button" onClick={() => window.print()} className="btn btn--primary"><Printer aria-hidden="true" />Yazdır</button>
+                                                </div>
                                             </div>
                                             <p className="comparison-hint scroll-hint">Tüm ücretleri görmek için tabloyu sağa kaydırın.</p>
                                             <div className="comparison-scroll" tabIndex={0} role="region" aria-label="Tarife karşılaştırma tablosu">
